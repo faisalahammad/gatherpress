@@ -53,6 +53,8 @@ add_filter(
 
 The filter's second argument is the array of post types declaring the support, useful when the returned patterns themselves should vary by which event-acting post types are in scope. The bundled defaults arrive in the same array, so they can also be reordered, modified, or removed here rather than only appended to.
 
+Site owners can add their own starters without code: a published pattern in the `gatherpress-event-starter` pattern category is offered in the new-event chooser. These are added to the event editor's settings instead of the pattern registry, so they do not pass through the filter above.
+
 Per-user dismissal is handled by the modal's own *"Always show starter patterns for new pages"* toggle: that's a WordPress-core user preference, not a GatherPress setting.
 
 The `gatherpress/event-template` pattern still exists as the Block Hooks

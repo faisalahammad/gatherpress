@@ -26,6 +26,7 @@ use GatherPress\Core\Utility;
 use GatherPress\Core\Venue;
 use stdClass;
 use WP_Block;
+use WP_Block_Editor_Context;
 use WP_Post;
 use WP_Query;
 use WP_Term;
@@ -43,6 +44,15 @@ final class Setup {
 	 * Enforces a single instance of this class.
 	 */
 	use Singleton;
+
+	/**
+	 * Slug of the pattern category that marks a user pattern as an event starter.
+	 *
+	 * @since TBD
+	 *
+	 * @var string
+	 */
+	public const STARTER_PATTERN_CATEGORY = 'gatherpress-event-starter';
 
 	/**
 	 * Title to use as the archive page title.
@@ -129,6 +139,8 @@ final class Setup {
 		add_action( 'init', array( $this, 'register_status_taxonomy' ), 11 );
 		// Priority 11 so post types registered at default priority 10 are available for get_post_types_by_support().
 		add_action( 'init', array( $this, 'register_starter_pattern' ), 11 );
+		add_action( 'admin_init', array( $this, 'create_starter_pattern_category' ) );
+		add_filter( 'block_editor_settings_all', array( $this, 'add_user_starter_patterns' ), 10, 2 );
 		add_action( 'template_redirect', array( $this, 'handle_event_archive_redirect' ) );
 		add_action( 'delete_post', array( $this, 'delete_event' ) );
 		add_action( 'wp_after_insert_post', array( $this, 'set_datetimes' ) );
@@ -470,6 +482,91 @@ final class Setup {
 		$patterns = apply_filters( 'gatherpress_event_starter_patterns', $patterns, $post_types );
 
 		Starter_Pattern_Loader::register( (array) $patterns, $post_types );
+	}
+
+	/**
+	 * Create the pattern category that marks a user pattern as an event starter.
+	 *
+	 * Having it in place means it can be picked from the list in the pattern
+	 * editor, with no need to type a name that matches the slug.
+	 *
+	 * @since TBD
+	 *
+	 * @return void
+	 */
+	public function create_starter_pattern_category(): void {
+		if ( term_exists( self::STARTER_PATTERN_CATEGORY, 'wp_pattern_category' ) ) {
+			return;
+		}
+
+		wp_insert_term(
+			__( 'GatherPress Event Starter', 'gatherpress' ),
+			'wp_pattern_category',
+			array( 'slug' => self::STARTER_PATTERN_CATEGORY )
+		);
+	}
+
+	/**
+	 * Offer user-created patterns in the chooser shown for a new event.
+	 *
+	 * The chooser only lists patterns that name a block type and post type,
+	 * which the pattern editor has no way to set. So published patterns in the
+	 * event starter category are handed to the event editor with both filled
+	 * in. Registering them globally instead would list each one a second time
+	 * in the Site Editor.
+	 *
+	 * @since TBD
+	 *
+	 * @param array<string, mixed>    $settings Block editor settings.
+	 * @param WP_Block_Editor_Context $context  Block editor context.
+	 *
+	 * @return array<string, mixed> Block editor settings.
+	 */
+	public function add_user_starter_patterns( array $settings, WP_Block_Editor_Context $context ): array {
+		$post_type = (string) ( $context->post->post_type ?? '' );
+
+		if ( ! post_type_supports( $post_type, Event::SUPPORT ) ) {
+			return $settings;
+		}
+
+		$user_patterns = get_posts(
+			array(
+				'post_type'   => 'wp_block',
+				'numberposts' => -1,
+				'orderby'     => 'title',
+				'order'       => 'ASC',
+				'tax_query'   => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query
+					array(
+						'taxonomy' => 'wp_pattern_category',
+						'field'    => 'slug',
+						'terms'    => self::STARTER_PATTERN_CATEGORY,
+					),
+				),
+			)
+		);
+
+		if ( empty( $user_patterns ) ) {
+			return $settings;
+		}
+
+		// The editor ignores the older key once the newer one exists, so carry it over.
+		$patterns = $settings['__experimentalAdditionalBlockPatterns']
+			?? $settings['__experimentalBlockPatterns']
+			?? array();
+
+		foreach ( $user_patterns as $user_pattern ) {
+			$patterns[] = array(
+				'name'       => 'gatherpress/user-starter-' . $user_pattern->ID,
+				'title'      => $user_pattern->post_title,
+				'content'    => $user_pattern->post_content,
+				'blockTypes' => array( 'core/post-content' ),
+				'postTypes'  => array( $post_type ),
+			);
+		}
+
+		$settings['__experimentalAdditionalBlockPatterns'] = $patterns;
+
+		return $settings;
 	}
 
 	/**

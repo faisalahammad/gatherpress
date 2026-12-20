@@ -16,6 +16,16 @@ Event creation combines:
 * Event settings panels: structured event data for the event and event blocks
 * Main editor area: content blocks (description, agenda, speakers, images)  
 
+## Using your own starter patterns
+
+A new event offers a choice of starter patterns. To add your own:
+
+1. Go to **Appearance > Editor > Patterns** and add a pattern.
+2. Give it the **GatherPress Event Starter** category.
+3. Publish it.
+
+The pattern then appears in the chooser the next time you add an event. To start from the built-in **Event with RSVP** pattern, duplicate it on the Patterns screen and edit the copy.
+
 ## Required event information
 
 An event must have:

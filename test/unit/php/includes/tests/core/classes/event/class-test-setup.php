@@ -190,6 +190,18 @@ class Test_Setup extends Base {
 			),
 			array(
 				'type'     => 'action',
+				'name'     => 'admin_init',
+				'priority' => 10,
+				'callback' => array( $instance, 'create_starter_pattern_category' ),
+			),
+			array(
+				'type'     => 'filter',
+				'name'     => 'block_editor_settings_all',
+				'priority' => 10,
+				'callback' => array( $instance, 'add_user_starter_patterns' ),
+			),
+			array(
+				'type'     => 'action',
 				'name'     => 'template_redirect',
 				'priority' => 10,
 				'callback' => array( $instance, 'handle_event_archive_redirect' ),
@@ -502,6 +514,192 @@ class Test_Setup extends Base {
 		foreach ( $supported as $post_type ) {
 			add_post_type_support( $post_type, 'gatherpress-event-date' );
 		}
+	}
+
+	/**
+	 * Creates the pattern category once and leaves an existing one alone.
+	 *
+	 * @covers ::create_starter_pattern_category
+	 *
+	 * @return void
+	 */
+	public function test_create_starter_pattern_category(): void {
+		$instance = Setup::get_instance();
+
+		$instance->create_starter_pattern_category();
+		$term = get_term_by( 'slug', Setup::STARTER_PATTERN_CATEGORY, 'wp_pattern_category' );
+
+		$this->assertSame( 'GatherPress Event Starter', $term->name );
+
+		wp_update_term( $term->term_id, 'wp_pattern_category', array( 'name' => 'Renamed' ) );
+		$instance->create_starter_pattern_category();
+
+		$this->assertSame(
+			'Renamed',
+			get_term_by( 'slug', Setup::STARTER_PATTERN_CATEGORY, 'wp_pattern_category' )->name,
+			'An existing category must not be replaced or renamed.'
+		);
+	}
+
+	/**
+	 * Published patterns in the category reach the event editor, after any
+	 * patterns other code already added.
+	 *
+	 * @covers ::add_user_starter_patterns
+	 *
+	 * @return void
+	 */
+	public function test_add_user_starter_patterns(): void {
+		$instance = Setup::get_instance();
+		$instance->create_starter_pattern_category();
+
+		$content  = '<!-- wp:paragraph --><p>Mine</p><!-- /wp:paragraph -->';
+		$included = $this->create_pattern( 'Included', $content, Setup::STARTER_PATTERN_CATEGORY );
+		$this->create_pattern( 'Draft', $content, Setup::STARTER_PATTERN_CATEGORY, 'draft' );
+		$this->create_pattern( 'Other', $content, '' );
+
+		$context  = new WP_Block_Editor_Context(
+			array( 'post' => $this->factory->post->create_and_get( array( 'post_type' => Event::POST_TYPE ) ) )
+		);
+		$existing = array( 'name' => 'unit-test/existing' );
+		$settings = get_block_editor_settings(
+			array( '__experimentalAdditionalBlockPatterns' => array( $existing ) ),
+			$context
+		);
+
+		$this->assertSame(
+			array(
+				$existing,
+				array(
+					'name'       => 'gatherpress/user-starter-' . $included,
+					'title'      => 'Included',
+					'content'    => $content,
+					'blockTypes' => array( 'core/post-content' ),
+					'postTypes'  => array( Event::POST_TYPE ),
+				),
+			),
+			$settings['__experimentalAdditionalBlockPatterns']
+		);
+	}
+
+	/**
+	 * Adds patterns when no other code has set either pattern setting.
+	 *
+	 * @covers ::add_user_starter_patterns
+	 *
+	 * @return void
+	 */
+	public function test_add_user_starter_patterns_without_existing_patterns(): void {
+		$instance = Setup::get_instance();
+		$instance->create_starter_pattern_category();
+		$this->create_pattern( 'Mine', '<!-- wp:paragraph /-->', Setup::STARTER_PATTERN_CATEGORY );
+
+		$context  = new WP_Block_Editor_Context(
+			array( 'post' => $this->factory->post->create_and_get( array( 'post_type' => Event::POST_TYPE ) ) )
+		);
+		$settings = $instance->add_user_starter_patterns( array(), $context );
+
+		$this->assertSame(
+			array( 'Mine' ),
+			array_column( $settings['__experimentalAdditionalBlockPatterns'], 'title' )
+		);
+	}
+
+	/**
+	 * Keeps patterns set under the older editor setting, which the editor
+	 * ignores as soon as the newer one exists.
+	 *
+	 * @covers ::add_user_starter_patterns
+	 *
+	 * @return void
+	 */
+	public function test_add_user_starter_patterns_keeps_older_setting(): void {
+		$instance = Setup::get_instance();
+		$instance->create_starter_pattern_category();
+		$mine = $this->create_pattern( 'Mine', '<!-- wp:paragraph /-->', Setup::STARTER_PATTERN_CATEGORY );
+
+		$context  = new WP_Block_Editor_Context(
+			array( 'post' => $this->factory->post->create_and_get( array( 'post_type' => Event::POST_TYPE ) ) )
+		);
+		$settings = $instance->add_user_starter_patterns(
+			array( '__experimentalBlockPatterns' => array( array( 'name' => 'unit-test/older' ) ) ),
+			$context
+		);
+
+		$this->assertSame(
+			array( 'unit-test/older', 'gatherpress/user-starter-' . $mine ),
+			array_column( $settings['__experimentalAdditionalBlockPatterns'], 'name' )
+		);
+	}
+
+	/**
+	 * Leaves settings alone outside the event editor and when there is
+	 * nothing to add.
+	 *
+	 * @covers ::add_user_starter_patterns
+	 *
+	 * @return void
+	 */
+	public function test_add_user_starter_patterns_leaves_settings_alone(): void {
+		$instance = Setup::get_instance();
+		$instance->create_starter_pattern_category();
+
+		$event = new WP_Block_Editor_Context(
+			array( 'post' => $this->factory->post->create_and_get( array( 'post_type' => Event::POST_TYPE ) ) )
+		);
+
+		$settings = array(
+			'__experimentalAdditionalBlockPatterns' => array( array( 'name' => 'unit-test/existing' ) ),
+		);
+
+		$this->assertSame( $settings, $instance->add_user_starter_patterns( $settings, $event ), 'No patterns yet.' );
+
+		$this->create_pattern( 'Mine', '<!-- wp:paragraph /-->', Setup::STARTER_PATTERN_CATEGORY );
+
+		$post = new WP_Block_Editor_Context( array( 'post' => $this->factory->post->create_and_get() ) );
+
+		$this->assertSame(
+			$settings,
+			$instance->add_user_starter_patterns( $settings, $post ),
+			'Not an event.'
+		);
+		$this->assertSame(
+			$settings,
+			$instance->add_user_starter_patterns( $settings, new WP_Block_Editor_Context() ),
+			'No post in context, such as the Site Editor.'
+		);
+	}
+
+	/**
+	 * Create a user pattern, optionally assigned to a pattern category.
+	 *
+	 * @param string $title    Pattern title.
+	 * @param string $content  Pattern content.
+	 * @param string $category Category slug, or an empty string for none.
+	 * @param string $status   Post status.
+	 *
+	 * @return int Pattern post ID.
+	 */
+	private function create_pattern(
+		string $title,
+		string $content,
+		string $category,
+		string $status = 'publish'
+	): int {
+		$pattern_id = $this->factory->post->create(
+			array(
+				'post_type'    => 'wp_block',
+				'post_title'   => $title,
+				'post_content' => $content,
+				'post_status'  => $status,
+			)
+		);
+
+		if ( '' !== $category ) {
+			wp_set_object_terms( $pattern_id, $category, 'wp_pattern_category' );
+		}
+
+		return $pattern_id;
 	}
 
 	/**
